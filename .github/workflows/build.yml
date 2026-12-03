@@ -1,0 +1,336 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Create Project Structure
+        run: |
+          mkdir -p app/src/main/java/ir/hossein/zare/videocompressor
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/xml
+
+          cat << 'EOF' > build.gradle
+          buildscript {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+              dependencies {
+                  classpath("com.android.tools.build:gradle:8.6.1")
+              }
+          }
+          allprojects {
+              repositories {
+                  google()
+                  mavenCentral()
+                  maven { url 'https://jitpack.io' }
+              }
+          }
+          task clean(type: Delete) {
+              delete rootProject.buildDir
+          }
+          EOF
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+                  maven { url 'https://jitpack.io' }
+              }
+          }
+          rootProject.name = "VideoCompressor"
+          include(':app')
+          EOF
+
+          cat << 'EOF' > gradle.properties
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048M
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'ir.hossein.zare.videocompressor'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "ir.hossein.zare.videocompressor"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          dependencies {
+              implementation 'androidx.core:core-ktx:1.12.0'
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+              implementation 'androidx.media3:media3-transformer:1.2.1'
+              implementation 'androidx.media3:media3-exoplayer:1.2.1'
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+              <application
+                  android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:label="فشرده‌ساز ویدیو"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.VideoCompressor">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/values/styles.xml
+          <resources>
+              <style name="Theme.VideoCompressor" parent="Theme.AppCompat.Light.NoActionBar">
+                  <item name="colorPrimary">#2E7D32</item>
+                  <item name="colorPrimaryDark">#1B5E20</item>
+                  <item name="colorAccent">#795548</item>
+              </style>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/ir/hossein/zare/videocompressor/MainActivity.java
+          package ir.hossein.zare.videocompressor;
+
+          import android.Manifest;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import androidx.annotation.Nullable;
+          import androidx.appcompat.app.AppCompatActivity;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+
+          import androidx.media3.common.MediaItem;
+          import androidx.media3.transformer.Composition;
+          import androidx.media3.transformer.EditedMediaItem;
+          import androidx.media3.transformer.ExportException;
+          import androidx.media3.transformer.ExportResult;
+          import androidx.media3.transformer.Transformer;
+
+          import java.io.File;
+
+          public class MainActivity extends AppCompatActivity {
+
+              private LinearLayout loginLayout, mainLayout;
+              private TextView tvStatus;
+              private Uri selectedVideoUri = null;
+              private Transformer transformer = null;
+
+              private static final int PICK_VIDEO_REQUEST = 1001;
+              private static final int STORAGE_PERMISSION_CODE = 102;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  LinearLayout container = new LinearLayout(this);
+                  container.setOrientation(LinearLayout.VERTICAL);
+                  container.setBackgroundColor(android.graphics.Color.parseColor("#EFEBE9"));
+                  container.setLayoutParams(new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.MATCH_PARENT
+                  ));
+
+                  loginLayout = new LinearLayout(this);
+                  loginLayout.setOrientation(LinearLayout.VERTICAL);
+                  loginLayout.setGravity(Gravity.CENTER);
+                  loginLayout.setBackgroundColor(android.graphics.Color.parseColor("#1B5E20"));
+                  loginLayout.setLayoutParams(new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.MATCH_PARENT
+                  ));
+                  loginLayout.setPadding(48, 48, 48, 48);
+
+                  TextView tvTitle = new TextView(this);
+                  tvTitle.setText("مهندس حسین زارع");
+                  tvTitle.setTextSize(28f);
+                  tvTitle.setTextColor(android.graphics.Color.WHITE);
+                  tvTitle.setGravity(Gravity.CENTER);
+                  tvTitle.setPadding(0, 0, 0, 64);
+                  loginLayout.addView(tvTitle);
+
+                  Button btnLogin = new Button(this);
+                  btnLogin.setText("ورود به برنامه");
+                  btnLogin.setTextSize(18f);
+                  btnLogin.setBackgroundColor(android.graphics.Color.parseColor("#795548"));
+                  btnLogin.setTextColor(android.graphics.Color.WHITE);
+                  btnLogin.setOnClickListener(v -> {
+                      loginLayout.setVisibility(View.GONE);
+                      mainLayout.setVisibility(View.VISIBLE);
+                  });
+                  loginLayout.addView(btnLogin);
+
+                  mainLayout = new LinearLayout(this);
+                  mainLayout.setOrientation(LinearLayout.VERTICAL);
+                  mainLayout.setGravity(Gravity.CENTER);
+                  mainLayout.setBackgroundColor(android.graphics.Color.parseColor("#EFEBE9"));
+                  mainLayout.setLayoutParams(new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.MATCH_PARENT
+                  ));
+                  mainLayout.setPadding(48, 48, 48, 48);
+                  mainLayout.setVisibility(View.GONE);
+
+                  Button btnSelect = new Button(this);
+                  btnSelect.setText("انتخاب ویدیو");
+                  btnSelect.setTextSize(16f);
+                  btnSelect.setBackgroundColor(android.graphics.Color.parseColor("#2E7D32"));
+                  btnSelect.setTextColor(android.graphics.Color.WHITE);
+                  btnSelect.setOnClickListener(v -> checkPermissionAndPickVideo());
+                  mainLayout.addView(btnSelect);
+
+                  tvStatus = new TextView(this);
+                  tvStatus.setText("ویدیویی انتخاب نشده است");
+                  tvStatus.setTextSize(14f);
+                  tvStatus.setTextColor(android.graphics.Color.parseColor("#4E342E"));
+                  tvStatus.setPadding(0, 32, 0, 32);
+                  tvStatus.setGravity(Gravity.CENTER);
+                  mainLayout.addView(tvStatus);
+
+                  Button btnCompress = new Button(this);
+                  btnCompress.setText("فشردن ویدیو");
+                  btnCompress.setTextSize(18f);
+                  btnCompress.setBackgroundColor(android.graphics.Color.parseColor("#795548"));
+                  btnCompress.setTextColor(android.graphics.Color.WHITE);
+                  btnCompress.setOnClickListener(v -> startCompression());
+                  mainLayout.addView(btnCompress);
+
+                  container.addView(loginLayout);
+                  container.addView(mainLayout);
+                  setContentView(container);
+              }
+
+              private void checkPermissionAndPickVideo() {
+                  String permission = (Build.VERSION.SDK_INT >= 33) ? 
+                          Manifest.permission.READ_MEDIA_VIDEO : 
+                          Manifest.permission.READ_EXTERNAL_STORAGE;
+
+                  if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
+                      ActivityCompat.requestPermissions(this, new String[]{permission}, STORAGE_PERMISSION_CODE);
+                  } else {
+                      openVideoPicker();
+                  }
+              }
+
+              private void openVideoPicker() {
+                  Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                  intent.setType("video/*");
+                  startActivityForResult(Intent.createChooser(intent, "انتخاب ویدیو"), PICK_VIDEO_REQUEST);
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+                  super.onActivityResult(requestCode, resultCode, data);
+                  if (requestCode == PICK_VIDEO_REQUEST && resultCode == RESULT_OK && data != null) {
+                      selectedVideoUri = data.getData();
+                      tvStatus.setText("ویدیو انتخاب شد.");
+                  }
+              }
+
+              private void startCompression() {
+                  if (selectedVideoUri == null) {
+                      Toast.makeText(this, "لطفاً ابتدا یک ویدیو انتخاب کنید", Toast.LENGTH_SHORT).show();
+                      return;
+                  }
+
+                  tvStatus.setText("در حال فشرده‌سازی با Media3...");
+                  File outFile = new File(getExternalFilesDir(null), "compressed_" + System.currentTimeMillis() + ".mp4");
+
+                  MediaItem mediaItem = MediaItem.fromUri(selectedVideoUri);
+
+                  transformer = new Transformer.Builder(this)
+                          .setListener(new Transformer.Listener() {
+                              @Override
+                              public void onCompleted(Composition composition, ExportResult exportResult) {
+                                  runOnUiThread(() -> {
+                                      tvStatus.setText("فشردن ویدیو کامل شد!\nمسیر: " + outFile.getAbsolutePath());
+                                      Toast.makeText(MainActivity.this, "ذخیره شد!", Toast.LENGTH_LONG).show();
+                                  });
+                              }
+
+                              @Override
+                              public void onError(Composition composition, ExportResult exportResult, ExportException exportException) {
+                                  runOnUiThread(() -> {
+                                      tvStatus.setText("خطا در فشرده‌سازی: " + exportException.getMessage());
+                                  });
+                              }
+                          })
+                          .build();
+
+                  try {
+                      transformer.start(mediaItem, outFile.getAbsolutePath());
+                  } catch (Exception e) {
+                      tvStatus.setText("خطا: " + e.getMessage());
+                  }
+              }
+          }
+          EOF
+
+      - name: Set up Gradle and Build
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: Build with Gradle
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-video-compressor-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
